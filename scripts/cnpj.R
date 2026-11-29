@@ -46,12 +46,14 @@ baixar <- function(arq) {
   dest <- file.path(TMP, arq)
   sh(sprintf("curl -sSfL --retry 8 --retry-delay 30 -u %s: -o %s %s/%s/%s",
              TOKEN, dest, DAV, MES, arq))
+  # confere se o zip veio inteiro (download cortado e a perda de linha mais silenciosa)
+  if (system(sprintf("unzip -tqq %s", dest)) != 0) stop("Arquivo corrompido ou incompleto: ", arq)
   dest
 }
 
 # 2. codigos de municipio da Receita (tabela propria, nao e o IBGE)
 z <- baixar("Municipios.zip")
-mun <- read_delim(pipe(sprintf("unzip -p %s | iconv -f latin1 -t utf-8", z)), delim = ";",
+mun <- read_delim(pipe(sprintf("unzip -p %s | iconv -f CP1252 -t utf-8", z)), delim = ";",
                   col_names = c("cod", "nome"), col_types = "cc", quote = '"')
 unlink(z)
 alvo <- norm(RMBH)
@@ -63,7 +65,7 @@ est <- list()
 for (i in 0:9) {
   z <- baixar(sprintf("Estabelecimentos%d.zip", i))
   mg <- file.path(TMP, "mg.csv")
-  sh(sprintf("unzip -p %s | iconv -f latin1 -t utf-8 -c | grep -F ';\"MG\";' > %s || true", z, mg))
+  sh(sprintf("unzip -p %s | iconv -f CP1252 -t utf-8 -c | grep -F ';\"MG\";' > %s || true", z, mg))
   unlink(z)
   d <- read_delim(mg, delim = ";", col_names = FALSE, col_types = cols(.default = "c"),
                   quote = '"', progress = FALSE)
@@ -84,7 +86,7 @@ writeLines(paste0('"', ids, '"'), file.path(TMP, "ids.txt"))
 # 4. empresas (razao social, porte, capital) e simples/MEI so dos CNPJs achados
 filtra_ids <- function(arq, saida) {
   z <- baixar(arq)
-  sh(sprintf("unzip -p %s | iconv -f latin1 -t utf-8 -c | awk -F';' 'NR==FNR{a[$1];next} ($1 in a)' %s - >> %s",
+  sh(sprintf("unzip -p %s | iconv -f CP1252 -t utf-8 -c | awk -F';' 'NR==FNR{a[$1];next} ($1 in a)' %s - >> %s",
              z, file.path(TMP, "ids.txt"), saida))
   unlink(z)
 }
