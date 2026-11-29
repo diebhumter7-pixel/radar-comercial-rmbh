@@ -61,8 +61,8 @@ o <- d |>
 emp <- tryCatch(read_csv("data/empresas_planilha.csv", col_types = cols(.default = "c")),
                 error = function(e) NULL)
 contato <- if (is.null(emp)) tibble(CNPJ = character(), contato = character()) else
-  emp |> transmute(CNPJ, contato = trimws(gsub("^ / | / $", "",
-    paste(`Telefone 1`, `Telefone 2`, `E-mail`, sep = " / "))))
+  emp |> transmute(CNPJ, contato = gsub("^( / )+|( / )+$", "", gsub("( / )+", " / ",
+    paste(coalesce(`Telefone 1`, ""), coalesce(`Telefone 2`, ""), coalesce(`E-mail`, ""), sep = " / "))))
 
 out <- o |>
   left_join(contato, by = c("ni_resp" = "CNPJ")) |>
