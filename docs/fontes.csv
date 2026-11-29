@@ -1,0 +1,9 @@
+fonte,tipo,cobertura,frequencia,status,uso_no_radar,observacao
+PNCP - contratacoes publicadas,API oficial,34 municipios RMBH,diaria,ativa,aba Oportunidades (robo Apps Script),licitacoes de prefeituras e orgaos com sede na RMBH; inclui orgaos estaduais com sede em BH
+PNCP - resultados de itens,API oficial,licitacoes da aba Oportunidades,diaria,ativa,colunas Vencedor/CNPJ/Valor homologado,preenche depois do encerramento
+Receita Federal - CNPJ,arquivo aberto (WebDAV oficial),34 municipios RMBH,mensal (dia 20),ativa,aba Empresas,28.489 empresas ativas em 6 segmentos (nov/2026)
+PBH - projetos de edificacao licenciados,API oficial CKAN (datastore),Belo Horizonte,mensal (dia 16),ativa,aba Obras,download direto do CSV bloqueado (403); usada a API oficial
+Receita Federal - CNO (Cadastro Nacional de Obras),arquivo aberto (dados.gov.br),Brasil,diaria (oficial),indisponivel,cruzamento obra x responsavel,servidor recusa conexao e usuarios relatam cno.zip truncado desde 10/10/2026; robo tenta todo mes
+DER-MG / Portal de Obras Publicas de MG,arquivo aberto (dados.mg.gov.br),Minas Gerais,semanal,avaliada - baixo valor,nao usada,162 contratos na RMBH quase todos rodovias/consultoria/manutencao viaria; obras de edificacao do Estado ja aparecem no PNCP
+CREA-MG / CAU-MG,consulta publica individual,MG,-,bloqueada,nao usada,sem API publica nem permissao de coleta em massa; nao contornar
+IBGE - localidades,API oficial,MG,sob demanda,ativa,codigos dos 34 municipios,
