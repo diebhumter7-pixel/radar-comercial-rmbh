@@ -6,7 +6,7 @@
 suppressPackageStartupMessages({ library(readr); library(dplyr); library(stringi) })
 dir.create("tmp", showWarnings = FALSE); dir.create("data", showWarnings = FALSE)
 
-URL <- "https://arquivos.receitafederal.gov.br/index.php/s/PC6732BXG9B98W3/download"
+TOKEN <- "PC6732BXG9B98W3"  # compartilhamento oficial do CNO (link do dados.gov.br)
 RMBH <- c("Baldim","Belo Horizonte","Betim","Brumadinho","Caeté","Capim Branco","Confins",
   "Contagem","Esmeraldas","Florestal","Ibirité","Igarapé","Itaguara","Itatiaiuçu",
   "Jaboticatubas","Juatuba","Lagoa Santa","Mário Campos","Mateus Leme","Matozinhos",
@@ -23,7 +23,15 @@ status <- function(msg, n = 0) {
 }
 
 z <- "tmp/cno.zip"
-ok <- system(sprintf("curl -sSfL --retry 5 --retry-delay 30 -o %s '%s'", z, URL)) == 0
+# lista o compartilhamento pelo WebDAV oficial (mesmo canal usado para o CNPJ) e baixa o zip
+lst <- system2("curl", c("-s", "-X", "PROPFIND", "-H", shQuote("Depth: 1"), "-u", paste0(TOKEN, ":"),
+  "https://arquivos.receitafederal.gov.br/public.php/webdav/"), stdout = TRUE)
+zips <- unique(unlist(regmatches(lst, gregexpr("[^/<>]+\\.zip", lst, ignore.case = TRUE))))
+cat("Arquivos no compartilhamento:", zips, "\n")
+alvo_zip <- if (length(zips)) zips[1] else ""
+url <- if (alvo_zip != "") sprintf("https://arquivos.receitafederal.gov.br/public.php/dav/files/%s/%s", TOKEN, alvo_zip) else
+  "https://arquivos.receitafederal.gov.br/public.php/webdav/"
+ok <- system(sprintf("curl -sSfL --retry 5 --retry-delay 30 -u %s: -o %s '%s'", TOKEN, z, url)) == 0
 if (!ok) { status("indisponivel: download falhou"); quit(save = "no", status = 0) }
 cat("Tamanho baixado:", file.size(z), "bytes\n")
 if (system(sprintf("unzip -tqq %s", z)) != 0) {
