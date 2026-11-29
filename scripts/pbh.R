@@ -17,34 +17,39 @@ if (nrow(res) < 2) stop("Menos de 2 arquivos mensais na PBH")
 atual <- tail(res, 1); anterior <- res[nrow(res) - 1, ]
 cat("Arquivo atual:", atual$name, "| anterior:", anterior$name, "\n")
 
-baixar <- function(url, dest) {
-  if (system(sprintf("curl -sSfL --retry 8 --retry-delay 30 -o %s '%s'", dest, url)) != 0)
-    stop("download falhou: ", url)
-  dest
-}
-
-ler <- function(arq) {
-  l1 <- readLines(arq, n = 1, warn = FALSE)
-  delim <- if (lengths(regmatches(l1, gregexpr(";", l1))) >= lengths(regmatches(l1, gregexpr(",", l1)))) ";" else ","
-  enc <- if (validUTF8(paste(readLines(arq, n = 2000, warn = FALSE), collapse = ""))) "UTF-8" else "windows-1252"
-  hdr <- names(read_delim(arq, delim = delim, n_max = 0, show_col_types = FALSE,
-                          locale = locale(encoding = enc)))
-  keep <- hdr[toupper(hdr) != "GEOMETRIA"]
-  d <- read_delim(arq, delim = delim, col_select = all_of(keep), col_types = cols(.default = "c"),
-                  locale = locale(encoding = enc), progress = FALSE)
-  names(d) <- toupper(names(d))
-  fisicas <- as.integer(system(sprintf("wc -l < %s", arq), intern = TRUE)) - 1
-  cat(basename(arq), ": delim", delim, "| enc", enc, "| linhas lidas", nrow(d),
-      "| linhas no arquivo", fisicas, "\n")
-  if (nrow(d) == 0) stop("Arquivo da PBH sem linhas: tratar como falha")
+# Le pela API oficial (datastore) do CKAN da PBH, em paginas, sem a coluna GEOMETRIA
+CAMPOS <- c("ID_PROJETO_EDIFICACOES","NUMERO_PROCESSO","TITULO_PROJETO","TIPO","SITUACAO_PROJETO",
+  "NUM_ULTIMO_ALVARA","DT_EMISSAO_ALVARA_CONSTRUCAO","DT_VALIDADE_ULTIMO_ALVARA",
+  "DATA_COMUNICADO_INICIO_OBRA","DATA_ULTIMA_BAIXA","TIPO_ULTIMA_BAIXA","ENDERECO","LOTE_PROJETO",
+  "USO_GERAL","QTD_UND_RESIDENCIAL","QTD_UND_NAO_RESIDENCIAL","AREA_CONSTRUIDA","DATA_APROVACAO",
+  "QTDE_PAVIMENTOS")
+ler <- function(rid) {
+  base <- "https://ckan.pbh.gov.br/api/3/action/datastore_search"
+  pag <- 32000; off <- 0; partes <- list(); total <- NA
+  repeat {
+    url <- sprintf("%s?resource_id=%s&limit=%d&offset=%d&fields=%s", base, rid, pag, off,
+                   paste(CAMPOS, collapse = ","))
+    r <- NULL
+    for (t in 1:5) { r <- tryCatch(fromJSON(url), error = function(e) NULL); if (!is.null(r)) break; Sys.sleep(20 * t) }
+    if (is.null(r) || !isTRUE(r$success)) stop("API da PBH falhou: ", rid)
+    total <- r$result$total
+    d <- as_tibble(r$result$records)
+    if (nrow(d) == 0) break
+    partes[[length(partes) + 1]] <- mutate(d, across(everything(), as.character))
+    off <- off + pag
+    if (off >= total) break
+  }
+  d <- bind_rows(partes)
+  cat(rid, ": registros lidos", nrow(d), "de", total, "\n")
+  if (nrow(d) == 0 || nrow(d) != total) stop("Leitura incompleta da PBH: tratar como falha")
   d
 }
 
-a <- ler(baixar(atual$url, "tmp/pbh_atual.csv"))
-b <- ler(baixar(anterior$url, "tmp/pbh_anterior.csv"))
+a <- ler(atual$id)
+b <- ler(anterior$id)
 
 dt <- function(x) as.Date(parse_date_time(x, orders = c("dmy HMS", "dmy", "ymd HMS", "ymd"), quiet = TRUE))
-num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", gsub("\\.(?=[0-9]{3}(,|$))", "", x, perl = TRUE))))
+num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", x)))
 col <- function(d, n) if (n %in% names(d)) d[[n]] else rep(NA_character_, nrow(d))
 
 hoje <- Sys.Date()
@@ -56,7 +61,7 @@ obras <- tibble(
   dt_validade = dt(col(a, "DT_VALIDADE_ULTIMO_ALVARA")),
   dt_inicio = dt(col(a, "DATA_COMUNICADO_INICIO_OBRA")),
   dt_baixa = dt(col(a, "DATA_ULTIMA_BAIXA")), tipo_baixa = col(a, "TIPO_ULTIMA_BAIXA"),
-  endereco = col(a, "ENDERECO"), uso = col(a, "USO_GERAL"),
+  endereco = coalesce(col(a, "ENDERECO"), col(a, "LOTE_PROJETO")), uso = col(a, "USO_GERAL"),
   und_res = num(col(a, "QTD_UND_RESIDENCIAL")), und_nres = num(col(a, "QTD_UND_NAO_RESIDENCIAL")),
   area = num(col(a, "AREA_CONSTRUIDA")), pavimentos = num(col(a, "QTDE_PAVIMENTOS")),
   dt_aprov = dt(col(a, "DATA_APROVACAO")), link = col(a, "LINK_SIATU_EDIFICACAO"))
@@ -67,7 +72,7 @@ inicio_ant <- setNames(dt(col(b, "DATA_COMUNICADO_INICIO_OBRA")), ids_ant)
 obras <- obras |>
   mutate(
     estagio = case_when(
-      !is.na(dt_baixa) ~ "Obra concluída (baixa)",
+      !is.na(dt_baixa) & dt_baixa >= pmax(dt_inicio, dt_alvara, dt_aprov, na.rm = TRUE) ~ "Obra concluída (baixa)",
       !is.na(dt_inicio) ~ "Obra iniciada",
       !is.na(dt_alvara) ~ "Alvará emitido",
       !is.na(dt_aprov) ~ "Projeto aprovado",
