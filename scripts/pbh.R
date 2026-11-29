@@ -64,7 +64,7 @@ obras <- tibble(
   endereco = coalesce(col(a, "ENDERECO"), col(a, "LOTE_PROJETO")), uso = col(a, "USO_GERAL"),
   und_res = num(col(a, "QTD_UND_RESIDENCIAL")), und_nres = num(col(a, "QTD_UND_NAO_RESIDENCIAL")),
   area = num(col(a, "AREA_CONSTRUIDA")), pavimentos = num(col(a, "QTDE_PAVIMENTOS")),
-  dt_aprov = dt(col(a, "DATA_APROVACAO")), link = col(a, "LINK_SIATU_EDIFICACAO"))
+  dt_aprov = dt(col(a, "DATA_APROVACAO")))
 
 ids_ant <- col(b, "ID_PROJETO_EDIFICACOES")
 inicio_ant <- setNames(dt(col(b, "DATA_COMUNICADO_INICIO_OBRA")), ids_ant)
@@ -89,28 +89,97 @@ obras <- obras |>
          !grepl("cancel|indefer|irregular", tolower(coalesce(sit_projeto, ""))),
          !is.na(ref), ref >= hoje - 730)
 
-# Potencial: quantas pecas de marmoraria a obra tende a usar (unidades e area), 0-100
+# Alvara vencido sem inicio de obra nao e oportunidade
+obras <- obras |> filter(!(estagio == "Alvará emitido" & !is.na(dt_validade) & dt_validade < hoje))
+
+# ---- Cruzamento obra x empresa pelo endereco (rua + numero) ----
+suppressPackageStartupMessages(library(stringi))
+TIPOS <- "^(RUA|R|AVENIDA|AVE|AV|ALAMEDA|AL|TRAVESSA|TV|TRV|PRACA|PCA|PC|RODOVIA|ROD|ESTRADA|EST|BECO|VIA|ANEL|VIELA)\\b\\.? *"
+nrua <- function(x) {
+  x <- toupper(stri_trans_general(x, "Latin-ASCII"))
+  x <- gsub(TIPOS, "", trimws(x))
+  x <- gsub("\\b(DE|DA|DO|DOS|DAS|E)\\b", " ", x)
+  gsub(" +", " ", trimws(gsub("[^A-Z0-9 ]", " ", x)))
+}
+# PBH: "AVE DO CONTORNO, 7409, 7419,RUA MARQUES DE MARICA, 55" -> chaves rua|numero
+chaves_pbh <- function(end) {
+  if (is.na(end) || end == "") return(character())
+  rua <- NA; out <- character()
+  for (t in trimws(strsplit(end, ",")[[1]])) {
+    if (grepl("^[0-9]+[A-Z]?$", t)) { if (!is.na(rua)) out <- c(out, paste0(rua, "|", sub("[A-Z]$", "", t))) }
+    else if (t != "") rua <- nrua(t)
+  }
+  unique(out)
+}
+# Receita/CNO: "AVENIDA DO CONTORNO 7409 SALA 2" -> rua|numero
+chave_receita <- function(end) {
+  e <- toupper(stri_trans_general(coalesce(end, ""), "Latin-ASCII"))
+  m <- regmatches(e, regexec("^(.*?)\\s+([0-9]+)\\b", e, perl = TRUE))
+  vapply(m, function(v) if (length(v) == 3) paste0(nrua(v[2]), "|", v[3]) else NA_character_, "")
+}
+
+obras$chaves <- lapply(obras$endereco, chaves_pbh)
+ch <- tibble(id = rep(obras$id, lengths(obras$chaves)), chave = unlist(obras$chaves))
+
+vinc <- tibble(id = character(), resp = character(), cnpj = character(), contato = character(),
+               fonte = character(), conf = numeric())
+if (file.exists("data/obras_cno.csv")) {
+  cno <- read_csv("data/obras_cno.csv", col_types = cols(.default = "c")) |>
+    filter(Município == "Belo Horizonte", Responsável != "Pessoa física") |>
+    mutate(chave = chave_receita(Endereço))
+  vinc <- bind_rows(vinc, ch |> inner_join(cno, by = "chave", relationship = "many-to-many") |>
+    transmute(id, resp = Responsável, cnpj = `CNPJ do responsável`, contato = `Contato do responsável`,
+              fonte = paste("CNO da Receita:", Qualificação), conf = 1))
+}
+if (file.exists("data/empresas_planilha.csv")) {
+  emp <- read_csv("data/empresas_planilha.csv", col_types = cols(.default = "c")) |>
+    filter(Município == "Belo Horizonte",
+           Segmento %in% c("Construtora / incorporadora", "Acabamento e reforma")) |>
+    mutate(chave = chave_receita(Endereço))
+  vinc <- bind_rows(vinc, ch |> inner_join(emp, by = "chave", relationship = "many-to-many") |>
+    transmute(id, resp = coalesce(`Razão social`, `Nome fantasia`), cnpj = CNPJ,
+              contato = gsub("^( / )+|( / )+$", "", gsub("( / )+", " / ", paste(coalesce(`Telefone 1`, ""), coalesce(`Telefone 2`, ""), coalesce(`E-mail`, ""), sep = " / "))),
+              fonte = paste("Empresa registrada no endereço da obra:", Segmento),
+              conf = ifelse(Segmento == "Construtora / incorporadora", 0.7, 0.4)))
+}
+vinc <- vinc |> arrange(id, desc(conf)) |> group_by(id) |>
+  summarise(resp = paste(unique(resp), collapse = " | "), cnpj = paste(unique(cnpj), collapse = " | "),
+            contato = paste(unique(contato[contato != ""]), collapse = " | "),
+            fonte = first(fonte), conf = max(conf), .groups = "drop")
+obras <- obras |> left_join(vinc, by = "id")
+cat("Obras com responsavel identificado:", sum(!is.na(obras$resp)), "\n")
+
+# ---- ICO das obras (pesos do prompt mestre: 30/25/15/20/10) ----
 obras <- obras |>
   mutate(
-    s_tam = pmin(1, log10(1 + unidades) / 2) * 0.6 + pmin(1, log10(1 + coalesce(area, 0)) / 4) * 0.4,
+    s_comp = case_when(grepl("RESID|MISTO", toupper(coalesce(uso, ""))) & unidades > 0 ~ 1,
+                       grepl("NAO RESID|NÃO RESID", toupper(coalesce(uso, ""))) ~ 0.7, TRUE ~ 0.5),
     s_est = case_when(estagio == "Obra iniciada" ~ 1, estagio == "Alvará emitido" ~ 0.8, TRUE ~ 0.5),
+    s_emp = coalesce(conf, 0),
+    s_tam = pmin(1, log10(1 + unidades) / 2) * 0.6 + pmin(1, log10(1 + coalesce(area, 0)) / 4) * 0.4,
     s_nov = ifelse(novidade != "", 1, pmax(0, 1 - as.numeric(hoje - ref) / 730)),
-    potencial = round(100 * (0.45 * s_tam + 0.35 * s_est + 0.20 * s_nov), 1))
+    ico = round(30 * s_comp + 25 * s_est + 15 * s_emp + 20 * s_tam + 10 * s_nov, 1),
+    confianca = case_when(coalesce(conf, 0) >= 1 | estagio == "Obra iniciada" ~ "Alta",
+                          coalesce(conf, 0) > 0 | estagio == "Alvará emitido" ~ "Média",
+                          TRUE ~ "Baixa"))
 
 fmt <- function(d) ifelse(is.na(d), "", format(d, "%d/%m/%Y"))
 out <- obras |>
-  arrange(desc(novidade != ""), desc(potencial)) |>
+  arrange(desc(novidade != ""), desc(ico)) |>
   transmute(
-    Potencial = potencial, Estágio = estagio, Novidade = novidade, Endereço = endereco,
+    ICO = ico, Confiança = confianca, Estágio = estagio, Novidade = novidade, Endereço = endereco,
     Uso = uso, `Unidades residenciais` = und_res, `Unidades não residenciais` = und_nres,
     `Área construída (m²)` = area, Pavimentos = pavimentos,
+    `Responsável provável` = coalesce(resp, ""), `CNPJ do responsável` = coalesce(cnpj, ""),
+    `Contato do responsável` = coalesce(contato, ""), `Fonte do vínculo` = coalesce(fonte, ""),
     `Início da obra` = fmt(dt_inicio), `Alvará` = alvara, `Emissão do alvará` = fmt(dt_alvara),
     `Validade do alvará` = fmt(dt_validade), `Aprovação` = fmt(dt_aprov),
-    Título = titulo, Processo = processo, `Link SIATU` = link, ID = id)
+    Título = titulo, Processo = processo, ID = id)
 
 if (nrow(out) == 0) stop("Zero obras ativas na PBH: tratar como falha")
 write_csv(out, "data/obras_pbh.csv", na = "")
-cat("Obras ativas:", nrow(out), "\n"); print(count(out, Estágio)); print(count(out, Novidade))
+cat("Obras ativas:", nrow(out), "\n"); print(count(out, Estágio)); print(count(out, Confiança))
 write_csv(tibble(fonte = "PBH projetos licenciados", arquivo = atual$name, obras = nrow(out),
-                 novas = sum(out$Novidade != ""), gerado_em = format(Sys.time(), "%d/%m/%Y %H:%M")),
+                 novas = sum(out$Novidade != ""), com_responsavel = sum(out$`Responsável provável` != ""),
+                 gerado_em = format(Sys.time(), "%d/%m/%Y %H:%M")),
           "data/resumo_pbh.csv")
