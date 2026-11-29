@@ -48,7 +48,9 @@ ler <- function(rid) {
 a <- ler(atual$id)
 b <- ler(anterior$id)
 
-dt <- function(x) as.Date(parse_date_time(x, orders = c("dmy HMS", "dmy", "ymd HMS", "ymd"), quiet = TRUE))
+dt <- function(x) { d <- as.Date(parse_date_time(x, orders = c("dmy HMS", "dmy", "ymd HMS", "ymd"), quiet = TRUE))
+  d[!is.na(d) & (d > Sys.Date() + 3650 | d < as.Date("1950-01-01"))] <- NA  # datas impossiveis na base da PBH
+  d }
 num <- function(x) suppressWarnings(as.numeric(gsub(",", ".", x)))
 col <- function(d, n) if (n %in% names(d)) d[[n]] else rep(NA_character_, nrow(d))
 
@@ -157,7 +159,7 @@ obras <- obras |>
     s_est = case_when(estagio == "Obra iniciada" ~ 1, estagio == "Alvará emitido" ~ 0.8, TRUE ~ 0.5),
     s_emp = coalesce(conf, 0),
     s_tam = pmin(1, log10(1 + unidades) / 2) * 0.6 + pmin(1, log10(1 + coalesce(area, 0)) / 4) * 0.4,
-    s_nov = ifelse(novidade != "", 1, pmax(0, 1 - as.numeric(hoje - ref) / 730)),
+    s_nov = ifelse(novidade != "", 1, pmin(1, pmax(0, 1 - as.numeric(hoje - ref) / 730))),
     ico = round(30 * s_comp + 25 * s_est + 15 * s_emp + 20 * s_tam + 10 * s_nov, 1),
     confianca = case_when(coalesce(conf, 0) >= 1 | estagio == "Obra iniciada" ~ "Alta",
                           coalesce(conf, 0) > 0 | estagio == "Alvará emitido" ~ "Média",
