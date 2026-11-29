@@ -1,4 +1,4 @@
-name: Obras PBH (mensal)
+name: Obras PBH e CNO (mensal)
 
 on:
   schedule:
@@ -18,7 +18,10 @@ jobs:
         with:
           use-public-rspm: true
       - name: Pacotes R
-        run: Rscript -e 'install.packages(c("readr","dplyr","jsonlite","lubridate"))'
+        run: Rscript -e 'install.packages(c("readr","dplyr","jsonlite","lubridate","stringi"))'
+      - name: Cadastro Nacional de Obras (CNO)
+        run: Rscript scripts/cno.R
+        continue-on-error: true
       - name: Baixar e classificar as obras da PBH
         run: Rscript scripts/pbh.R
       - name: Salvar resultado no repositorio
