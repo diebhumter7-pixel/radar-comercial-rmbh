@@ -1,0 +1,31 @@
+name: Obras PBH (mensal)
+
+on:
+  schedule:
+    - cron: "41 10 16 * *"   # dia 16 de cada mes, 07:41 em Brasilia
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pbh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - name: Pacotes R
+        run: Rscript -e 'install.packages(c("readr","dplyr","jsonlite","lubridate"))'
+      - name: Baixar e classificar as obras da PBH
+        run: Rscript scripts/pbh.R
+      - name: Salvar resultado no repositorio
+        run: |
+          git config user.name "radar-bot"
+          git config user.email "radar-bot@users.noreply.github.com"
+          git pull --rebase
+          git add data/
+          git commit -m "Obras PBH atualizadas" || echo "sem mudancas"
+          git push
